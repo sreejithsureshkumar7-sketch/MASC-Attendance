@@ -11,6 +11,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -39,11 +40,10 @@
         <option value="cr">CR</option>
         <option value="hod">HOD</option>
       </select>
-      <input id="loginUsername" placeholder="Username" value="admin"/>
-      <input id="loginPassword" type="password" placeholder="Password" value="admin123"/>
+      <input id="loginUsername" placeholder="Username"/>
+      <input id="loginPassword" type="password" placeholder="Password"/>
       <button onclick="login()">Login</button>
       <button id="installBtn" class="install hidden">Install App</button>
-      <small>Default Admin: <b>admin</b> / <b>admin123</b></small>
     </div>
   </section>
 

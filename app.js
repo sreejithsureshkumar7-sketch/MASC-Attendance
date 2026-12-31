@@ -50,7 +50,7 @@ async function login(){
   if(role === "admin"){
     if(username === "admin" && password === "admin123"){
       currentUser = { role, username, department:"", year:"" };
-      rememberLogin(role, username, password);
+      rememberLogin(role, username);
       enterApp();
       return;
     }
@@ -66,24 +66,27 @@ async function login(){
     if(snap.empty){ alert("Wrong username or password"); return; }
     const u = snap.docs[0].data();
     currentUser = { role, username, department:u.department || "", year:u.year || "" };
-    rememberLogin(role, username, password);
+    rememberLogin(role, username);
     enterApp();
   }catch(err){ alert("Login error: " + err.message); console.error(err); }
 }
 
-function rememberLogin(role, username, password){
-  localStorage.setItem("lastLogin", JSON.stringify({role, username, password}));
+function rememberLogin(role, username){
+  // Never store the password. Only role + login id are remembered.
+  localStorage.setItem("lastLogin", JSON.stringify({role, username}));
 }
 
 function prefillLastLogin(){
   const saved = localStorage.getItem("lastLogin");
   if(!saved) return;
   try{
-    const {role, username, password} = JSON.parse(saved);
+    const {role, username} = JSON.parse(saved);
+    // Rewrite without any password an older version may have stored.
+    localStorage.setItem("lastLogin", JSON.stringify({role, username}));
     if($("loginRole")) $("loginRole").value = role;
     if($("loginUsername")) $("loginUsername").value = username;
-    if($("loginPassword")) $("loginPassword").value = password;
-  }catch(e){ /* ignore corrupt data */ }
+    if($("loginPassword")) $("loginPassword").value = "";
+  }catch(e){ localStorage.removeItem("lastLogin"); }
 }
 
 function enterApp(){
