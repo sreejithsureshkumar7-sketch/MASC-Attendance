@@ -44,31 +44,28 @@ function toast(msg){
 
 async function login(){
   const role = $("loginRole").value;
-  const username = $("loginUsername").value.trim();
-  const password = $("loginPassword").value.trim();
-
-  if(role === "admin"){
-    if(username === "admin" && password === "admin123"){
-      currentUser = { role, username, department:"", year:"" };
-      rememberLogin(role, username);
-      enterApp();
+  const email = $("loginUsername").value.trim().toLowerCase();
+  const password = $("loginPassword").value;
+  if(!email || !password){ alert("Email and password required"); return; }
+  try{
+    const cred = await auth.signInWithEmailAndPassword(email, password);
+    const doc = await db.collection("users").doc(cred.user.uid).get();
+    if(!doc.exists){
+      await auth.signOut();
+      alert("Login role setup pending. Admin kitta sollunga.");
       return;
     }
-    alert("Wrong username or password"); return;
-  }
-
-  try{
-    const snap = await db.collection("users")
-      .where("username","==",username)
-      .where("password","==",password)
-      .where("role","==",role)
-      .limit(1).get();
-    if(snap.empty){ alert("Wrong username or password"); return; }
-    const u = snap.docs[0].data();
-    currentUser = { role, username, department:u.department || "", year:u.year || "" };
-    rememberLogin(role, username);
+    const u = doc.data();
+    if(u.role !== role){
+      await auth.signOut();
+      alert("Wrong role selected for this login");
+      return;
+    }
+    currentUser = { uid: cred.user.uid, role: u.role, username: u.email || email,
+                    department: u.department || "", year: u.year || "" };
+    rememberLogin(role, email);
     enterApp();
-  }catch(err){ alert("Login error: " + err.message); console.error(err); }
+  }catch(err){ alert("Wrong email or password"); console.error(err); }
 }
 
 function rememberLogin(role, username){
@@ -114,7 +111,7 @@ function applyRoleAccess(){
   showPage(rules.landing);
 }
 
-function logout(){ location.reload(); }
+async function logout(){ try{ await auth.signOut(); }catch(e){} location.reload(); }
 
 function lockDeptYear(deptId, yearId){
   if($(deptId)) $(deptId).disabled = false;
@@ -416,13 +413,30 @@ async function firebaseCheck(){
 
 async function saveUser(){
   try{
-    const role = $("uRole").value, username = $("uUsername").value.trim(), password = $("uPassword").value.trim();
+    if(!currentUser || currentUser.role !== "admin"){
+      alert("Admin mattum login create panna mudiyum"); return;
+    }
+    const role = $("uRole").value;
+    const email = $("uUsername").value.trim().toLowerCase();
+    const password = $("uPassword").value;
     const department = $("uDept").value, year = $("uYear").value;
-    if(!username || !password || !department){ alert("Username, Password, Department required"); return; }
-    const existing = await db.collection("users").where("username","==",username).limit(1).get();
-    if(!existing.empty){ alert("Username already exists"); return; }
-    await db.collection("users").add({ role, username, password, department, year, createdAt:new Date().toISOString() });
-    toast("Login created ✅");
+    if(!email.includes("@") || !password || !department){
+      alert("Staff Email, Password, Department required"); return;
+    }
+    if(password.length < 6){ alert("Password minimum 6 characters"); return; }
+    // Secondary app so creating a user does not sign the admin out.
+    const secondary = firebase.initializeApp(firebaseConfig, "userCreation");
+    let uid;
+    try{
+      const cred = await secondary.auth().createUserWithEmailAndPassword(email, password);
+      uid = cred.user.uid;
+      await secondary.auth().signOut();
+    } finally { await secondary.delete(); }
+    // Role document only. The password lives in Firebase Auth, never in Firestore.
+    await db.collection("users").doc(uid).set({
+      role, email, department, year, createdAt: new Date().toISOString()
+    });
+    toast("Login created \u2705");
     $("uUsername").value=""; $("uPassword").value=""; $("uDept").value=""; $("uYear").value="";
     loadUsers();
   }catch(err){ alert("Create login error: " + err.message); console.error(err); }
@@ -430,18 +444,19 @@ async function saveUser(){
 
 async function loadUsers(){
   try{
-    const snap = await db.collection("users").orderBy("createdAt","desc").get();
-    const users = snap.docs.map(d=>({id:d.id,...d.data()}));
+    const snap = await db.collection("users").get();
+    const users = snap.docs.map(d=>({id:d.id,...d.data()}))
+      .sort((a,b)=>(b.createdAt||"").localeCompare(a.createdAt||""));
     $("userTable").innerHTML = users.map(u=>`
-      <tr><td>${u.username}</td><td>${u.role.toUpperCase()}</td><td>${u.department}</td><td>${u.year||"All"}</td>
+      <tr><td>${u.email || u.username || ""}</td><td>${(u.role||"").toUpperCase()}</td><td>${u.department||""}</td><td>${u.year||"All"}</td>
       <td><button onclick="deleteUser('${u.id}')">Delete</button></td></tr>`).join("");
   }catch(err){ alert("Load logins error: " + err.message); console.error(err); }
 }
 
 async function deleteUser(id){
-  if(!confirm("Delete this login?")) return;
+  if(!confirm("Delete this login role? Firebase Auth user-aiyum console-la delete pannanum.")) return;
   await db.collection("users").doc(id).delete();
-  toast("Login deleted");
+  toast("Login role deleted");
   loadUsers();
 }
 

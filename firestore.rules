@@ -1,58 +1,102 @@
 rules_version = '2';
-// Attendance security migration rules.
-// IMPORTANT: this file does nothing until it is pasted into the Firebase
-// console (Firestore Database -> Rules) and published. Do NOT publish it
-// before the Firebase Auth cutover code is live and Auth users exist,
-// or the current login will be locked out. See SECURITY-MIGRATION.md.
+// Attendance security migration rules (unified for Madha-Attendance-MASC,
+// MASC-Attendance and the live mascerp app, which share one Firebase project).
+// IMPORTANT: this file does nothing until pasted into the Firebase console
+// (Firestore Database -> Rules) and published. Publish only after the
+// Firebase Auth cutover code is live and Auth users exist.
+// Role documents: users/{uid} (email-login apps) or userProfiles/{uid}
+// (mascerp username-login app). No password field, ever.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function role() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
-        : '';
+      return !signedIn() ? ''
+        : exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+          : exists(/databases/$(database)/documents/userProfiles/$(request.auth.uid))
+            ? get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.role
+            : '';
     }
     function hasRole(roles) { return role() in roles; }
-    // Plaintext passwords must never be written to Firestore again.
     function noPassword() { return !('password' in request.resource.data); }
+    function allRoles() { return ['admin', 'hod', 'staff', 'cr', 'incharge']; }
 
-    // Role documents, keyed by Firebase Auth UID. No password field, ever.
     match /users/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || hasRole(['admin']));
       allow list: if hasRole(['admin']);
       allow create, update: if hasRole(['admin']) && noPassword()
-        && request.resource.data.role in ['admin', 'hod', 'staff', 'cr'];
+        && request.resource.data.role in allRoles();
+      allow delete: if hasRole(['admin']);
+    }
+
+    match /userProfiles/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || hasRole(['admin']));
+      allow list: if hasRole(['admin']);
+      allow create, update: if hasRole(['admin']) && noPassword()
+        && request.resource.data.role in allRoles();
       allow delete: if hasRole(['admin']);
     }
 
     match /students/{id} {
-      allow read: if hasRole(['admin', 'hod', 'staff', 'cr']);
-      allow create, update: if hasRole(['admin', 'hod', 'cr']) && noPassword();
+      allow read: if hasRole(allRoles());
+      allow create, update: if hasRole(['admin', 'hod', 'cr', 'incharge']) && noPassword();
       allow delete: if hasRole(['admin', 'hod']);
     }
 
     match /attendance/{id} {
-      allow read: if hasRole(['admin', 'hod', 'staff', 'cr']);
-      allow create: if hasRole(['admin', 'hod', 'staff']) && noPassword();
+      allow read: if hasRole(allRoles());
+      allow create: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow update, delete: if hasRole(['admin', 'hod']);
     }
 
     match /timetable/{id} {
-      allow read: if hasRole(['admin', 'hod', 'staff', 'cr']);
-      allow create: if hasRole(['admin', 'hod', 'staff']) && noPassword();
+      allow read: if hasRole(allRoles());
+      allow create: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow update, delete: if hasRole(['admin', 'hod'])
-        || (hasRole(['staff']) && resource.data.staffUsername == request.auth.token.email);
+        || (hasRole(['staff', 'incharge'])
+            && (resource.data.staffUsername == request.auth.token.email
+                || resource.data.staffUsername == request.auth.token.email.split('@')[0]));
     }
 
-    match /classCodeLegend/{id} {
-      allow read: if hasRole(['admin', 'hod', 'staff', 'cr']);
-      allow create, update: if hasRole(['admin', 'hod', 'staff']) && noPassword();
+    match /subjects/{id} {
+      allow read: if hasRole(allRoles());
+      allow create, update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow delete: if hasRole(['admin', 'hod']);
     }
 
+    match /classCodeLegend/{id} {
+      allow read: if hasRole(allRoles());
+      allow create, update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
+      allow delete: if hasRole(['admin', 'hod']);
+    }
+
+    // settings/currentDayOrder is set by Admin/Staff/HOD; semester/academic
+    // settings are admin screens. Read is needed by every login.
     match /settings/{id} {
-      allow read, write: if hasRole(['admin', 'hod']);
+      allow read: if hasRole(allRoles());
+      allow create, update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
+      allow delete: if hasRole(['admin']);
+    }
+
+    match /leaveRequests/{id} {
+      allow read: if hasRole(allRoles());
+      allow create: if hasRole(allRoles()) && noPassword();
+      allow update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
+      allow delete: if hasRole(['admin', 'hod']);
+    }
+
+    match /studentLeaveRequests/{id} {
+      allow read: if hasRole(allRoles());
+      allow create: if hasRole(allRoles()) && noPassword();
+      allow update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
+      allow delete: if hasRole(['admin', 'hod']);
+    }
+
+    match /notifications/{id} {
+      allow read: if hasRole(allRoles());
+      allow create: if hasRole(allRoles()) && noPassword();
+      allow update: if hasRole(allRoles()) && noPassword();
+      allow delete: if hasRole(['admin']);
     }
 
     match /passedOut/{id} {
@@ -61,7 +105,7 @@ service cloud.firestore {
 
     match /notification_log/{id} {
       allow read: if hasRole(['admin', 'hod']);
-      allow create: if hasRole(['admin', 'hod', 'staff']) && noPassword();
+      allow create: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow update, delete: if hasRole(['admin']);
     }
 
