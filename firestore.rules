@@ -1,11 +1,17 @@
 rules_version = '2';
 // Attendance security migration rules (unified for Madha-Attendance-MASC,
-// MASC-Attendance and the live mascerp app, which share one Firebase project).
+// MASC-Attendance, the live mascerp app and Student Attendance Check, which
+// share one Firebase project).
 // IMPORTANT: this file does nothing until pasted into the Firebase console
 // (Firestore Database -> Rules) and published. Publish only after the
 // Firebase Auth cutover code is live and Auth users exist.
 // Role documents: users/{uid} (email-login apps) or userProfiles/{uid}
-// (mascerp username-login app). No password field, ever.
+// (mascerp username-login app). Student link documents:
+// studentAuth/{uid} -> { studentId, regNo } (Student Attendance Check,
+// login = Register Number + date of birth via Firebase Auth). A student
+// can read ONLY their own student/attendance/leave documents, the class
+// timetable and settings/currentDayOrder. No public/unauthenticated read
+// anywhere. No password field, ever.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -20,6 +26,15 @@ service cloud.firestore {
     function hasRole(roles) { return role() in roles; }
     function noPassword() { return !('password' in request.resource.data); }
     function allRoles() { return ['admin', 'hod', 'staff', 'cr', 'incharge']; }
+    // Student Attendance Check identity: studentAuth/{uid} names the one
+    // students/{id} document this login belongs to.
+    function isStudent() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/studentAuth/$(request.auth.uid));
+    }
+    function myStudentId() {
+      return get(/databases/$(database)/documents/studentAuth/$(request.auth.uid)).data.studentId;
+    }
 
     match /users/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || hasRole(['admin']));
@@ -31,26 +46,43 @@ service cloud.firestore {
 
     match /userProfiles/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || hasRole(['admin']));
-      allow list: if hasRole(['admin']);
+      // A student applying for leave reads admin/hod/incharge profiles
+      // (username/role/department/year/section only) to address the
+      // leave notification. Staff/cr profiles stay hidden from students.
+      allow list: if hasRole(['admin'])
+        || (isStudent() && resource.data.role in ['admin', 'hod', 'incharge']);
       allow create, update: if hasRole(['admin']) && noPassword()
         && request.resource.data.role in allRoles();
       allow delete: if hasRole(['admin']);
     }
 
+    match /studentAuth/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || hasRole(['admin']));
+      allow list: if hasRole(['admin']);
+      allow create, update: if hasRole(['admin']) && noPassword();
+      allow delete: if hasRole(['admin']);
+    }
+
     match /students/{id} {
-      allow read: if hasRole(allRoles());
+      allow get: if hasRole(allRoles()) || (isStudent() && id == myStudentId());
+      allow list: if hasRole(allRoles());
       allow create, update: if hasRole(['admin', 'hod', 'cr', 'incharge']) && noPassword();
       allow delete: if hasRole(['admin', 'hod']);
     }
 
     match /attendance/{id} {
-      allow read: if hasRole(allRoles());
+      // Student query is studentId == own id only (rules are not filters:
+      // the app already queries exactly that).
+      allow read: if hasRole(allRoles())
+        || (isStudent() && resource.data.studentId == myStudentId());
       allow create: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow update, delete: if hasRole(['admin', 'hod']);
     }
 
     match /timetable/{id} {
-      allow read: if hasRole(allRoles());
+      // Class timetable (no personal data): any signed-in student may read
+      // it; the app queries only its own department + year.
+      allow read: if hasRole(allRoles()) || isStudent();
       allow create: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow update, delete: if hasRole(['admin', 'hod'])
         || (hasRole(['staff', 'incharge'])
@@ -73,7 +105,9 @@ service cloud.firestore {
     // settings/currentDayOrder is set by Admin/Staff/HOD; semester/academic
     // settings are admin screens. Read is needed by every login.
     match /settings/{id} {
-      allow read: if hasRole(allRoles());
+      allow get: if hasRole(allRoles())
+        || (isStudent() && id == 'currentDayOrder');
+      allow list: if hasRole(allRoles());
       allow create, update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow delete: if hasRole(['admin']);
     }
@@ -86,15 +120,26 @@ service cloud.firestore {
     }
 
     match /studentLeaveRequests/{id} {
-      allow read: if hasRole(allRoles());
-      allow create: if hasRole(allRoles()) && noPassword();
+      allow read: if hasRole(allRoles())
+        || (isStudent() && resource.data.studentId == myStudentId());
+      // A student may create only their own Pending leave request.
+      allow create: if (hasRole(allRoles()) && noPassword())
+        || (isStudent() && noPassword()
+            && request.resource.data.studentId == myStudentId()
+            && request.resource.data.studentUid == request.auth.uid
+            && request.resource.data.status == 'Pending');
       allow update: if hasRole(['admin', 'hod', 'staff', 'incharge']) && noPassword();
       allow delete: if hasRole(['admin', 'hod']);
     }
 
     match /notifications/{id} {
       allow read: if hasRole(allRoles());
-      allow create: if hasRole(allRoles()) && noPassword();
+      // A student may only ping staff about their own leave request.
+      allow create: if (hasRole(allRoles()) && noPassword())
+        || (isStudent() && noPassword()
+            && request.resource.data.type == 'student_leave_request'
+            && request.resource.data.createdByUid == request.auth.uid
+            && request.resource.data.read == false);
       allow update: if hasRole(allRoles()) && noPassword();
       allow delete: if hasRole(['admin']);
     }
